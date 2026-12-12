@@ -1843,59 +1843,69 @@ phase7_summary() {
 }
 
 # ========================== 附加: SSH Hello 美化 ==========================
-phase_bonus_ssh_hello() {
+phase_bonus_ssh_hello() (
     echo ""
     echo -e "${BOLD}${CYAN}========== 附加: SSH 登录信息美化 ==========${NC}"
-    echo ""
-    echo "安装 ssh_hello 后, 每次 SSH 登录会自动显示:"
-    echo "  - 服务器状态 (CPU/内存/磁盘/负载)"
-    echo "  - 连接信息 (IP/登录时间/失败次数)"
-    echo "  - 自定义 ASCII 艺术字 Banner"
-    echo ""
-    echo -e "项目地址: ${CYAN}https://github.com/caozheliang/ssh_hello${NC}"
-    echo ""
-
+    echo "项目地址: https://github.com/caozheliang/ssh_hello"
     if ! confirm "是否安装 SSH 登录信息美化脚本?"; then
         info "跳过 ssh_hello 安装"
         return 0
     fi
 
-    info "正在下载 ssh_hello..."
-    local tmp_script
-    tmp_script=$(mktemp)
+    # 固定上游提交及 SHA256；更新版本时必须同时更新两者。
+    local revision="cfd6c93692e30148d98810b1614d34570539c03e"
+    local expected_sha="7647f557b39be2a687339d6365287f1fa17c7158a17f2b8aef06587f6e447a54"
+    local url="https://raw.githubusercontent.com/caozheliang/ssh_hello/$revision/ssh_info.sh"
+    local tmp_script actual_sha
+    local -a install_args=()
 
-    # 优先使用国内镜像
-    if curl -o "$tmp_script" -sSL --max-time 10 \
-        "https://ghfast.top/https://raw.githubusercontent.com/caozheliang/ssh_hello/main/ssh_info.sh" 2>/dev/null; then
-        success "下载完成 (国内镜像)"
-    elif curl -o "$tmp_script" -sSL --max-time 15 \
-        "https://raw.githubusercontent.com/caozheliang/ssh_hello/main/ssh_info.sh" 2>/dev/null; then
-        success "下载完成 (GitHub)"
-    elif wget -qO "$tmp_script" --timeout=15 \
-        "https://raw.githubusercontent.com/caozheliang/ssh_hello/main/ssh_info.sh" 2>/dev/null; then
-        success "下载完成 (wget)"
+    if ! command -v sha256sum >/dev/null 2>&1; then
+        error "缺少 sha256sum，无法验证安装脚本，跳过"
+        return 0
+    fi
+    if ! tmp_script=$(mktemp); then
+        error "无法创建临时文件，跳过"
+        return 0
+    fi
+    trap 'rm -f -- "$tmp_script"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+
+    verify_download() {
+        [[ -s "$tmp_script" ]] || return 1
+        actual_sha=$(sha256sum < "$tmp_script") || return 1
+        [[ "${actual_sha%% *}" == "$expected_sha" ]] || return 1
+        bash -n "$tmp_script"
+    }
+
+    # 保留国内镜像优先；每个来源均须通过完整性及语法检查。
+    if curl -fsSL --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 60 \
+        -o "$tmp_script" "https://ghfast.top/$url" && verify_download; then
+        success "下载并验证完成 (国内镜像)"
+    elif curl -fsSL --connect-timeout 10 --max-time 30 --retry 2 --retry-max-time 60 \
+        -o "$tmp_script" "$url" && verify_download; then
+        success "下载并验证完成 (GitHub)"
+    elif wget -qO "$tmp_script" --timeout=15 --tries=2 "$url" && verify_download; then
+        success "下载并验证完成 (wget)"
     else
-        error "下载失败, 请稍后手动安装"
-        echo -e "  手动安装命令:"
-        echo -e "  ${CYAN}curl -o ssh_info.sh -sSL https://raw.githubusercontent.com/caozheliang/ssh_hello/main/ssh_info.sh && bash ssh_info.sh${NC}"
-        rm -f "$tmp_script"
+        error "下载或完整性验证失败，取消 SSH Hello 安装"
         return 0
     fi
 
-    if [ ! -s "$tmp_script" ]; then
-        error "下载文件为空, 跳过"
-        rm -f "$tmp_script"
-        return 0
+    if confirm "使用默认主机名、紫色及根分区，免交互安装?" n; then
+        install_args=(--banner "$(hostname)" --color purple --non-interactive)
+    else
+        info "启动 ssh_hello 安装向导"
     fi
 
-    info "启动 ssh_hello 安装向导 (按提示输入自定义文本和颜色)..."
-    echo ""
-    bash "$tmp_script"
-    rm -f "$tmp_script"
-
-    echo ""
-    success "ssh_hello 安装完成! 重新 SSH 连接即可看到效果"
-}
+    if bash "$tmp_script" "${install_args[@]}"; then
+        success "ssh_hello 安装完成! 重新 SSH 连接即可看到效果"
+    else
+        error "ssh_hello 安装失败，继续 VPS 初始化总结"
+    fi
+    return 0
+)
 
 # ========================== 主流程 ==========================
 main() {
